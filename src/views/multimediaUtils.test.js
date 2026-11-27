@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  addGpsMotionSample,
   canPlayVideoSafely,
+  getVideoBlockReason,
   getSpotifyEmbedUrl,
   getYouTubeVideoId,
   MAX_GPS_SIGNAL_AGE_MS,
@@ -56,9 +58,18 @@ test('extracts YouTube IDs from direct IDs and supported link formats', () => {
   assert.equal(getYouTubeVideoId('https://youtu.be/not-a-valid-id'), null)
 })
 
-test('requires independent fresh GPS and vehicle interlock signals before video playback', () => {
+test('requires repeated consistent GPS readings and independent vehicle confirmation before video playback', () => {
   const now = 10000
-  const gps = { speedKmh: 0, receivedAt: now - 1 }
+  const stoppedGps = {
+    samples: [],
+    motionState: 'unknown',
+  }
+  const gpsSamples = [0.4, 1.1, 0.6].reduce(
+    (state, speedKmh, index) =>
+      addGpsMotionSample(state, { speedKmh, receivedAt: now - 2000 + index * 500 }, now),
+    stoppedGps,
+  )
+  const gps = { speedKmh: 0.6, receivedAt: now - 1000, motionState: gpsSamples.motionState }
   const vehicle = {
     source: 'vehicle-controller',
     isSimulated: false,
@@ -66,11 +77,12 @@ test('requires independent fresh GPS and vehicle interlock signals before video 
     speedKmh: 0,
     receivedAt: now - 1,
   }
+  assert.equal(gpsSamples.motionState, 'stopped')
   assert.equal(canPlayVideoSafely(gps, null, now), false)
-  assert.equal(canPlayVideoSafely(null, vehicle, now), false)
+  assert.equal(canPlayVideoSafely({ ...gps, motionState: 'unknown' }, vehicle, now), false)
   assert.equal(canPlayVideoSafely(gps, vehicle, now), true)
-  assert.equal(canPlayVideoSafely({ ...gps, speedKmh: 1 }, vehicle, now), false)
   assert.equal(canPlayVideoSafely(gps, { ...vehicle, isSimulated: true }, now), false)
+  assert.equal(canPlayVideoSafely(gps, { ...vehicle, speedKmh: 3 }, now), false)
   assert.equal(canPlayVideoSafely(gps, { ...vehicle, parkingBrakeEngaged: false }, now), false)
   assert.equal(
     canPlayVideoSafely(
@@ -83,6 +95,69 @@ test('requires independent fresh GPS and vehicle interlock signals before video 
   assert.equal(
     canPlayVideoSafely(gps, { ...vehicle, receivedAt: now - MAX_VEHICLE_SIGNAL_AGE_MS - 1 }, now),
     false,
+  )
+  assert.equal(getVideoBlockReason(false, gps, vehicle, now).includes('desactivada'), true)
+  assert.equal(getVideoBlockReason(true, null, vehicle, now).includes('GPS'), true)
+  assert.equal(
+    getVideoBlockReason(true, gps, { ...vehicle, speedKmh: 2 }, now).includes('controlador'),
+    true,
+  )
+})
+
+test('filters isolated GPS speed spikes while tolerating small stationary variations', () => {
+  const times = [1000, 1500, 2000]
+  let state = { samples: [], motionState: 'unknown' }
+  for (const [index, speedKmh] of [0.2, 1.5, 0.8].entries()) {
+    state = addGpsMotionSample(state, { speedKmh, receivedAt: times[index] }, 2500)
+  }
+  assert.equal(state.motionState, 'stopped')
+
+  state = addGpsMotionSample(state, { speedKmh: 9, receivedAt: 2500 }, 2500)
+  assert.equal(state.motionState, 'stopped')
+  state = addGpsMotionSample(state, { speedKmh: 1, receivedAt: 3000 }, 3000)
+  assert.equal(state.motionState, 'stopped')
+  state = addGpsMotionSample(state, { speedKmh: 3.2, receivedAt: 3500 }, 3500)
+  assert.equal(state.motionState, 'stopped')
+  state = addGpsMotionSample(state, { speedKmh: 3.1, receivedAt: 4000 }, 4000)
+  assert.equal(state.motionState, 'unknown')
+})
+
+test('does not count duplicate GPS timestamps as separate motion samples', () => {
+  const reading = { speedKmh: 0, receivedAt: 1000 }
+  let state = { samples: [], motionState: 'unknown' }
+  state = addGpsMotionSample(state, reading, 1000)
+  state = addGpsMotionSample(state, reading, 1000)
+  state = addGpsMotionSample(state, reading, 1000)
+  assert.equal(state.samples.length, 1)
+  assert.equal(state.motionState, 'unknown')
+})
+
+test('confirms movement only after consistent high-speed GPS readings', () => {
+  let state = { samples: [], motionState: 'unknown' }
+  state = addGpsMotionSample(state, { speedKmh: 22, receivedAt: 1000 }, 1000)
+  assert.equal(state.motionState, 'unknown')
+  state = addGpsMotionSample(state, { speedKmh: 24, receivedAt: 1500 }, 1500)
+  assert.equal(state.motionState, 'moving')
+})
+
+test('fails closed when GPS or vehicle safety readings are disabled, missing, stale, or contradictory', () => {
+  const now = 10000
+  const gps = { speedKmh: 0.4, receivedAt: now - 100, motionState: 'stopped' }
+  const vehicle = {
+    source: 'vehicle-controller',
+    isSimulated: false,
+    parkingBrakeEngaged: true,
+    speedKmh: 0,
+    receivedAt: now - 100,
+  }
+  assert.equal(canPlayVideoSafely(null, vehicle, now), false)
+  assert.equal(canPlayVideoSafely(gps, { ...vehicle, receivedAt: now - MAX_VEHICLE_SIGNAL_AGE_MS - 1 }, now), false)
+  assert.equal(canPlayVideoSafely(gps, { ...vehicle, speedKmh: 1 }, now), false)
+  assert.equal(canPlayVideoSafely(gps, { ...vehicle, parkingBrakeEngaged: false }, now), false)
+  assert.match(getVideoBlockReason(true, null, vehicle, now), /GPS/)
+  assert.match(
+    getVideoBlockReason(true, gps, { ...vehicle, receivedAt: now - MAX_VEHICLE_SIGNAL_AGE_MS - 1 }, now),
+    /desactualizada/,
   )
 })
 

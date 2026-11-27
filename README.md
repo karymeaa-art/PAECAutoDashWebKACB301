@@ -86,7 +86,7 @@ Una cuenta gratuita puede usar el Embed, pero la reproducción de cada tema depe
 
 ### YouTube y seguridad de video
 
-YouTube admite enlaces completos, cortos e IDs, y carga el reproductor oficial sin GPS ni API Key. La búsqueda es opcional y requiere `VITE_YOUTUBE_API_KEY` (aplica la cuota y las políticas de Google). Cargar o preparar un video no lo reproduce. Para reproducirlo, el módulo exige ambas señales recientes: velocidad GPS directa de 0 km/h y un reporte independiente del controlador del vehículo que confirme 0 km/h, freno de estacionamiento activado y `isSimulated: false`. Si falta una señal, el video permanece pausado y bloqueado.
+YouTube admite enlaces completos, cortos e IDs, y carga el reproductor oficial sin GPS ni API Key. La búsqueda es opcional y requiere `VITE_YOUTUBE_API_KEY` (aplica la cuota y las políticas de Google). Cargar o preparar un video no lo reproduce. En **Ajustes y diagnóstico de seguridad** se puede activar o desactivar la detección GPS y consultar el permiso, velocidad, señal del vehículo, freno y causa de bloqueo. Para reproducir un video se requieren varias lecturas GPS recientes y consistentes que confirmen una velocidad dentro de la tolerancia de detención, además de un reporte independiente del controlador que confirme exactamente 0 km/h, freno activado y `isSimulated: false`. Dos lecturas consecutivas de velocidad alta confirman movimiento; lecturas intermedias invalidan la confirmación de detención. Si falta una señal, está desactualizada o es contradictoria, el video permanece pausado y bloqueado. Desactivar GPS mantiene bloqueados los videos, pero no interrumpe el audio.
 
 La app web por sí sola no tiene acceso a un sensor certificado del vehículo. El host nativo debe integrar el evento `autodash:vehicle-safety` con un reporte que incluya `source: "vehicle-controller"`, `isSimulated: false`, `parkingBrakeEngaged: true`, `speedKmh: 0` y `receivedAt` en milisegundos Unix. No envíes este evento desde un control de la página, desde el velocímetro simulado ni desde la consola: un evento JavaScript no autentica por sí mismo el hardware. Sin una integración nativa confiable, la reproducción de videos queda bloqueada. Esta función no reemplaza un sistema de seguridad vehicular certificado.
 
@@ -100,7 +100,7 @@ Durante la verificación de desarrollo, el directorio informó como activas emis
 
 ### Archivos locales
 
-Los archivos de audio se reproducen con los controles HTML5 y una lista local; los videos locales conservan el mismo bloqueo de seguridad que YouTube. El navegador determina los formatos de audio/video que puede decodificar. Spotify y la radio son funciones de audio y no se bloquean por movimiento.
+Los archivos de audio se reproducen con los controles HTML5 y una lista local; los videos locales conservan el mismo bloqueo de seguridad que YouTube. El navegador determina los formatos de audio/video que puede decodificar. Spotify, radio y audio local no se bloquean por movimiento ni por desactivar GPS.
 
 Pruebas automatizadas de parsing de enlaces, reglas de seguridad, datos del directorio, favoritos y verificación del reproductor:
 

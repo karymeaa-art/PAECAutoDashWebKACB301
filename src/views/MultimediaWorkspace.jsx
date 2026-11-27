@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  addGpsMotionSample,
   canPlayVideoSafely,
+  getVideoBlockReason,
   parseSpotifyContent,
   getYouTubeVideoId,
   MAX_GPS_SIGNAL_AGE_MS,
+  MAX_VEHICLE_SIGNAL_AGE_MS,
 } from './multimediaUtils'
 import RadioWorkspace from './RadioWorkspace'
 import './MultimediaWorkspace.css'
@@ -56,7 +59,7 @@ const getYouTubeErrorMessage = (code) => {
   return messages[code] || `YouTube no pudo reproducir este video (código ${code}).`
 }
 
-function YouTubePlayer({ videoId, blocked, onError, onStatus }) {
+function YouTubePlayer({ videoId, blocked, blockReason, onError, onStatus }) {
   const hostRef = useRef(null)
   const playerRef = useRef(null)
   const onErrorRef = useRef(onError)
@@ -147,11 +150,8 @@ function YouTubePlayer({ videoId, blocked, onError, onStatus }) {
       <div className="media-youtube-player" ref={hostRef} />
       {blocked && (
         <div className="media-video-blocked media-video-blocked-overlay" role="status">
-          <strong>Video bloqueado por seguridad. El vehículo está en movimiento</strong>
-          <span>
-            Se necesita GPS reciente y una señal independiente del controlador del vehículo con freno de estacionamiento.
-            Sin ambas señales confiables, el video no se reproduce.
-          </span>
+          <strong>Video bloqueado por seguridad</strong>
+          <span>{blockReason}</span>
         </div>
       )}
     </div>
@@ -171,8 +171,17 @@ function MultimediaWorkspace() {
   const [searchQuery, setSearchQuery] = useState('')
   const [searchError, setSearchError] = useState('')
   const [isSearching, setIsSearching] = useState(false)
+  const [gpsEnabled, setGpsEnabled] = useState(true)
+  const [gpsPermission, setGpsPermission] = useState(() => {
+    if (typeof window === 'undefined' || !window.isSecureContext || !navigator.geolocation) {
+      return 'unavailable'
+    }
+    return 'checking'
+  })
+  const [gpsMotion, setGpsMotion] = useState({ samples: [], motionState: 'unknown' })
   const [gpsReading, setGpsReading] = useState(null)
   const [vehicleReading, setVehicleReading] = useState(null)
+  const [vehicleSignalMessage, setVehicleSignalMessage] = useState('Esperando señal del controlador del vehículo.')
   const [gpsMessage, setGpsMessage] = useState(() => {
     if (typeof window === 'undefined' || !window.isSecureContext) {
       return 'La señal GPS requiere HTTPS.'
@@ -195,8 +204,39 @@ function MultimediaWorkspace() {
   const shouldResumeAudioRef = useRef(false)
   const searchControllerRef = useRef(null)
 
-  const canPlayVideo = canPlayVideoSafely(gpsReading, vehicleReading, clock)
+  const canPlayVideo = gpsEnabled && canPlayVideoSafely(
+    gpsReading ? { ...gpsReading, motionState: gpsMotion.motionState } : null,
+    vehicleReading,
+    clock,
+  )
   const isVideoBlocked = !canPlayVideo
+  const videoBlockReason = getVideoBlockReason(
+    gpsEnabled,
+    gpsReading ? { ...gpsReading, motionState: gpsMotion.motionState } : null,
+    vehicleReading,
+    clock,
+  )
+
+  const handleGpsToggle = (event) => {
+    const enabled = event.target.checked
+    setGpsEnabled(enabled)
+    setGpsReading(null)
+    setGpsMotion({ samples: [], motionState: 'unknown' })
+    if (!enabled) {
+      setGpsPermission('disabled')
+      setGpsMessage('Detección GPS desactivada; los videos seguirán bloqueados.')
+    } else if (!window.isSecureContext || !navigator.geolocation) {
+      setGpsPermission('unavailable')
+      setGpsMessage(
+        !window.isSecureContext
+          ? 'La señal GPS requiere HTTPS.'
+          : 'La geolocalización no está disponible en este navegador.',
+      )
+    } else {
+      setGpsPermission('prompt')
+      setGpsMessage('Esperando velocidad GPS directa...')
+    }
+  }
 
   useEffect(() => {
     const intervalId = window.setInterval(() => setClock(Date.now()), 1000)
@@ -206,19 +246,33 @@ function MultimediaWorkspace() {
   useEffect(() => {
     const handleVehicleSafety = (event) => {
       const signal = event.detail
-      const receivedAt = Number(signal?.receivedAt)
-      const speedKmh = Number(signal?.speedKmh)
+      const receivedAt = signal?.receivedAt
+      const speedKmh = signal?.speedKmh
 
       if (
         signal?.source !== 'vehicle-controller' ||
         signal?.isSimulated !== false ||
-        signal?.parkingBrakeEngaged !== true ||
+        typeof signal?.parkingBrakeEngaged !== 'boolean' ||
+        typeof speedKmh !== 'number' ||
         !Number.isFinite(speedKmh) ||
-        !Number.isFinite(receivedAt) ||
-        Date.now() < receivedAt ||
-        Date.now() - receivedAt > 1500
+        speedKmh < 0 ||
+        typeof receivedAt !== 'number' ||
+        !Number.isFinite(receivedAt)
       ) {
         setVehicleReading(null)
+        setVehicleSignalMessage('Señal ausente, simulada o inválida.')
+        return
+      }
+
+      if (Date.now() < receivedAt) {
+        setVehicleReading(null)
+        setVehicleSignalMessage('La marca temporal del controlador no es válida.')
+        return
+      }
+
+      if (Date.now() - receivedAt > MAX_VEHICLE_SIGNAL_AGE_MS) {
+        setVehicleReading(null)
+        setVehicleSignalMessage('Señal del controlador desactualizada.')
         return
       }
 
@@ -229,6 +283,7 @@ function MultimediaWorkspace() {
         speedKmh,
         receivedAt,
       })
+      setVehicleSignalMessage('Señal confiable y reciente recibida.')
     }
 
     window.addEventListener('autodash:vehicle-safety', handleVehicleSafety)
@@ -236,12 +291,24 @@ function MultimediaWorkspace() {
   }, [])
 
   useEffect(() => {
-    if (!window.isSecureContext) {
+    if (!gpsEnabled || !window.isSecureContext || !navigator.geolocation) {
       return undefined
     }
 
-    if (!navigator.geolocation) {
-      return undefined
+    let active = true
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' })
+        .then((permission) => {
+          if (!active) return
+          setGpsPermission(permission.state)
+          permission.onchange = () => {
+            if (active) setGpsPermission(permission.state)
+          }
+        })
+        .catch(() => {
+          if (active) setGpsPermission('unknown')
+        })
     }
 
     const onPosition = (position) => {
@@ -252,23 +319,28 @@ function MultimediaWorkspace() {
       if (
         !Number.isFinite(accuracy) ||
         accuracy > 50 ||
+        typeof speedMps !== 'number' ||
         !Number.isFinite(speedMps) ||
         speedMps < 0 ||
         !Number.isFinite(receivedAt) ||
+        Date.now() < receivedAt ||
         Date.now() - receivedAt > MAX_GPS_SIGNAL_AGE_MS
       ) {
-        setGpsReading(null)
         setGpsMessage('Velocidad GPS directa desconocida o de baja precisión.')
         return
       }
 
-      const speedKmh = speedMps * 3.6
-      setGpsReading({ speedKmh, receivedAt })
-      setGpsMessage(`Velocidad GPS directa: ${speedKmh.toFixed(1)} km/h`)
+      const reading = { speedKmh: speedMps * 3.6, receivedAt }
+      setGpsReading(reading)
+      setGpsMotion((previous) => addGpsMotionSample(previous, reading))
+      setGpsPermission('granted')
+      setGpsMessage(`Velocidad GPS: ${reading.speedKmh.toFixed(1)} km/h`)
     }
 
     const onPositionError = (error) => {
       setGpsReading(null)
+      setGpsMotion({ samples: [], motionState: 'unknown' })
+      setGpsPermission(error.code === 1 ? 'denied' : 'unavailable')
       setGpsMessage(
         error.code === 1
           ? 'Permiso de ubicación denegado; el video seguirá bloqueado.'
@@ -291,6 +363,7 @@ function MultimediaWorkspace() {
         })
       } catch (error) {
         if (!cancelled) {
+          setGpsPermission('unavailable')
           setGpsMessage(`No se pudo iniciar el GPS: ${error.message}`)
         }
       }
@@ -298,11 +371,12 @@ function MultimediaWorkspace() {
 
     return () => {
       cancelled = true
+      active = false
       if (watchId !== undefined) {
         navigator.geolocation.clearWatch(watchId)
       }
     }
-  }, [])
+  }, [gpsEnabled])
 
   useEffect(() => {
     if (isVideoBlocked) {
@@ -513,7 +587,7 @@ function MultimediaWorkspace() {
   const handleLocalVideoPlay = (event) => {
     if (isVideoBlocked) {
       event.currentTarget.pause()
-      setLocalError('Video bloqueado por seguridad. El vehículo está en movimiento')
+      setLocalError(videoBlockReason)
     }
   }
 
@@ -529,12 +603,78 @@ function MultimediaWorkspace() {
           <span className="media-gps-dot" />
           <span>{canPlayVideo ? 'Dos señales confiables confirman el vehículo detenido.' : gpsMessage}</span>
           {isVideoBlocked && (
-            <small>
-              Video bloqueado: requiere GPS reciente y una señal independiente del controlador del vehículo (0 km/h y freno activado).
-            </small>
+            <small>{videoBlockReason}</small>
           )}
         </div>
       </header>
+
+      <details className="media-safety-settings">
+        <summary>Ajustes y diagnóstico de seguridad</summary>
+        <div className="media-safety-content">
+          <label className="media-gps-toggle">
+            <input
+              type="checkbox"
+              checked={gpsEnabled}
+              onChange={handleGpsToggle}
+            />
+            <span>Activar detección GPS para habilitar videos cuando el vehículo esté detenido</span>
+          </label>
+          <p className="media-safety-audio-note">
+            Esta opción solo afecta a los videos. El audio de Spotify, radio y archivos locales no se bloquea por el movimiento.
+            Desactivar el GPS no confirma que el vehículo esté detenido.
+          </p>
+          <dl className="media-safety-diagnostics">
+            <div>
+              <dt>Ubicación GPS</dt>
+              <dd>
+                {gpsEnabled
+                  ? {
+                    checking: 'Consultando permiso',
+                    granted: 'Permitido',
+                    prompt: 'Pendiente de autorización',
+                    denied: 'Denegado',
+                    unavailable: 'No disponible',
+                    unknown: 'Desconocido',
+                  }[gpsPermission] || gpsPermission
+                  : 'Desactivada'} — {gpsMessage}
+              </dd>
+            </div>
+            <div>
+              <dt>Velocidad GPS</dt>
+              <dd>
+                {gpsReading && clock - gpsReading.receivedAt <= MAX_GPS_SIGNAL_AGE_MS
+                  ? `${gpsReading.speedKmh.toFixed(1)} km/h — ${gpsMotion.motionState === 'stopped' ? 'detención confirmada' : gpsMotion.motionState === 'moving' ? 'movimiento confirmado' : 'esperando lecturas consistentes'}`
+                  : 'No disponible o desactualizada'}
+              </dd>
+            </div>
+            <div>
+              <dt>Señal del vehículo</dt>
+              <dd>
+                {vehicleReading && clock - vehicleReading.receivedAt <= MAX_VEHICLE_SIGNAL_AGE_MS
+                  ? vehicleSignalMessage
+                  : vehicleReading
+                    ? 'Señal desactualizada.'
+                    : vehicleSignalMessage}
+                {vehicleReading && clock - vehicleReading.receivedAt <= MAX_VEHICLE_SIGNAL_AGE_MS
+                  ? ` Velocidad: ${vehicleReading.speedKmh} km/h.`
+                  : ''}
+              </dd>
+            </div>
+            <div>
+              <dt>Freno de estacionamiento</dt>
+              <dd>
+                {vehicleReading && clock - vehicleReading.receivedAt <= MAX_VEHICLE_SIGNAL_AGE_MS
+                  ? vehicleReading.parkingBrakeEngaged ? 'Activado' : 'Desactivado'
+                  : 'Sin confirmación vigente'}
+              </dd>
+            </div>
+            <div>
+              <dt>Video</dt>
+              <dd>{canPlayVideo ? 'Desbloqueado: GPS detenido y señal independiente confirmada.' : videoBlockReason}</dd>
+            </div>
+          </dl>
+        </div>
+      </details>
 
       <nav className="media-platform-tabs" aria-label="Plataformas multimedia">
         {[
@@ -706,6 +846,7 @@ function MultimediaWorkspace() {
                 key={youtubeVideo.id}
                 videoId={youtubeVideo.id}
                 blocked={isVideoBlocked}
+                blockReason={videoBlockReason}
                 onError={setYoutubeError}
                 onStatus={setYoutubePlayerStatus}
               />
