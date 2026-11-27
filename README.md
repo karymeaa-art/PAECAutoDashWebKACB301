@@ -109,3 +109,50 @@ node --test src/views/multimediaUtils.test.js
 ```
 
 Las pruebas automatizadas no sustituyen una prueba de reproducción dentro del navegador ni la integración de un controlador físico del vehículo.
+
+## Accesibilidad por voz y diagnóstico
+
+El tablero incluye controles de síntesis de voz con Web Speech API. Permiten activar o desactivar la voz, elegir una voz en español disponible, ajustar velocidad y volumen, configurar un límite de velocidad y cancelar mensajes pendientes. Las alertas se generan una sola vez por cruce del límite y vuelven a activarse después de que la velocidad regrese a la zona normal.
+
+La navegación puede leer, cuando los datos están disponibles, distancia restante, ETA, dirección y avisos generales de ruta. El botón **Leer navegación** está dentro de Ajustes de voz.
+
+El apartado **Diagnóstico** muestra carga de navegación, respuesta inicial, DOM interactivo, una estimación aproximada de respuesta táctil, estado de conexión, memoria JavaScript compatible y errores registrados. RAM física, CPU y consumo eléctrico requieren herramientas externas; el navegador no debe inventar esas mediciones.
+
+## PWA y pantalla vehicular
+
+El proyecto incluye manifiesto web y Service Worker básico para producción. Permite usar pantalla completa y conserva el shell básico en caché. Spotify, YouTube, radio, mapas, Nominatim, OSRM y OpenStreetMap requieren internet. Los datos simulados, como el velocímetro sin GPS y las estimaciones de batería, deben mostrarse como tales y no como sensores reales.
+
+Ejecute el proyecto con `npm run dev -- --host 0.0.0.0` para probarlo desde una tableta en la misma red. Para producción:
+
+```sh
+npm run build
+npm run preview -- --host 0.0.0.0
+```
+
+La instalación PWA debe servirse mediante HTTPS. La app no sustituye controles certificados del vehículo ni declara una instalación física hasta que se haya realizado.
+
+## Asistente IA
+
+La pestaña **Asistente IA** utiliza respuestas locales predefinidas y consulta los datos disponibles del Dashboard. Puede informar batería, velocidad, kilometraje y tareas de mantenimiento sin inventar valores.
+
+Para habilitar un modelo externo, configure un endpoint seguro en `.env`:
+
+```env
+VITE_CHATBOT_API_URL=https://tu-servicio.example/api/chat
+```
+
+El endpoint recibe `question`, `messages` y `dashboardContext`, y debe devolver JSON con `{ "answer": "..." }`. Las claves privadas deben mantenerse en el backend. Sin esta variable, el chatbot siempre usa el modo local.
+
+Con una API configurada, los datos del vehículo no se envían por defecto; el usuario debe marcar la casilla de consentimiento para compartir el contexto del tablero. Ante un error de API, el asistente genera una respuesta local y muestra un aviso.
+
+Prueba del chatbot:
+
+```sh
+node --test src/services/chatbotService.test.js
+```
+
+### Conversación por voz
+
+En **Asistente IA**, selecciona **Hablar** para iniciar reconocimiento de voz en español de México (`es-MX`). La transcripción aparece en el campo de texto y puede corregirse antes del envío desactivando **Enviar automáticamente la pregunta reconocida**. El micrófono solo se inicia tras pulsar el botón, se detiene al terminar el reconocimiento y se interrumpe cuando comienza la respuesta hablada.
+
+Activa **Respuestas habladas** para que el asistente lea automáticamente sus respuestas. La velocidad y el volumen se pueden ajustar en esa misma pestaña; **Detener respuesta** cancela la locución. El navegador debe permitir `SpeechRecognition`/`webkitSpeechRecognition` y `SpeechSynthesis`; el acceso al micrófono requiere permiso y HTTPS o localhost. Si SpeechRecognition no está disponible o se deniega el permiso, el campo de texto sigue funcionando.

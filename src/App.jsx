@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import 'leaflet/dist/leaflet.css'
 import './App.css'
 import Dashboard from './views/Dashboard'
@@ -6,6 +6,13 @@ import Maintenance from './views/Maintenance'
 import NavigationPanel from './components/NavigationPanel'
 import { getThemeVariables, themePresets } from './theme/themeConfig'
 import MultimediaWorkspace from './views/MultimediaWorkspace'
+import { VoiceAccessibilityProvider } from './components/VoiceAccessibility'
+import { AccessibilityControls } from './components/AccessibilityControls'
+import DiagnosticsPanel from './components/DiagnosticsPanel'
+import AppErrorBoundary from './components/AppErrorBoundary'
+import { readStorage, writeStorage } from './components/storageUtils'
+import Chatbot from './components/Chatbot'
+import './styles/chatbot.css'
 
 const tabs = [
   { label: 'Inicio', icon: '⌂' },
@@ -13,46 +20,66 @@ const tabs = [
   { label: 'Mantenimiento', icon: '⚙' },
   { label: 'Multimedia', icon: '♫' },
   { label: 'Historial', icon: '◫' },
+  { label: 'Asistente IA', icon: 'AI' },
 ]
 
 const themes = Object.values(themePresets)
 
 function App() {
   const [activeTab, setActiveTab] = useState(0)
+  const [currentSpeed, setCurrentSpeed] = useState(0)
+  const [navigationData, setNavigationData] = useState({ available: false })
+  const [dashboardData, setDashboardData] = useState({
+    speed: null,
+    speedSource: 'simulated',
+  })
   const [theme, setTheme] = useState(() => {
     if (typeof window === 'undefined') {
       return 'eco'
     }
 
-    return localStorage.getItem('autodash-theme') || 'eco'
+    return readStorage('autodash-theme', 'eco')
   })
   const [customColor, setCustomColor] = useState(() => {
     if (typeof window === 'undefined') {
       return '#8b5cf6'
     }
 
-    return localStorage.getItem('autodash-custom-color') || '#8b5cf6'
+    return readStorage('autodash-custom-color', '#8b5cf6')
   })
   const [customBackgroundColor, setCustomBackgroundColor] = useState(() => {
     if (typeof window === 'undefined') {
       return '#071a22'
     }
 
-    return localStorage.getItem('autodash-custom-background-color') || '#071a22'
+    return readStorage('autodash-custom-background-color', '#071a22')
   })
   const [isCustomPickerOpen, setIsCustomPickerOpen] = useState(false)
   const [isHeaderCustomizerOpen, setIsHeaderCustomizerOpen] = useState(false)
 
+  const handleDashboardData = useCallback((data) => {
+    setDashboardData((previous) => ({ ...previous, ...data }))
+  }, [])
+
+  const handleSpeedChange = useCallback((speed) => {
+    setCurrentSpeed(speed)
+    setDashboardData((previous) => ({
+      ...previous,
+      speed,
+      speedSource: 'gps',
+    }))
+  }, [])
+
   useEffect(() => {
-    localStorage.setItem('autodash-theme', theme)
+    writeStorage('autodash-theme', theme)
   }, [theme])
 
   useEffect(() => {
-    localStorage.setItem('autodash-custom-color', customColor)
+    writeStorage('autodash-custom-color', customColor)
   }, [customColor])
 
   useEffect(() => {
-    localStorage.setItem('autodash-custom-background-color', customBackgroundColor)
+    writeStorage('autodash-custom-background-color', customBackgroundColor)
   }, [customBackgroundColor])
 
   useEffect(() => {
@@ -100,6 +127,7 @@ function App() {
   }
 
   return (
+    <VoiceAccessibilityProvider currentSpeed={currentSpeed}>
     <div
       className={`app-shell autodash-app theme-${theme}`}
       data-theme={theme}
@@ -137,6 +165,8 @@ function App() {
           </div>
 
           <div className="header-actions">
+            <AccessibilityControls navigationData={navigationData} />
+            <DiagnosticsPanel />
             <span className="header-status">
               <span className="status-dot" />
               En línea
@@ -237,19 +267,30 @@ function App() {
             style={{ transform: `translateX(-${activeTab * 100}%)` }}
           >
             <section className="tab-panel dashboard-panel">
-              <Dashboard />
+              <AppErrorBoundary title="El Dashboard no pudo cargarse">
+                <Dashboard
+                  onSpeedChange={handleSpeedChange}
+                  onDashboardData={handleDashboardData}
+                />
+              </AppErrorBoundary>
             </section>
 
             <section className="tab-panel">
-              <NavigationPanel />
+              <AppErrorBoundary title="Navegación no disponible">
+                <NavigationPanel onNavigationUpdate={setNavigationData} />
+              </AppErrorBoundary>
             </section>
 
             <section className="tab-panel">
-              <Maintenance />
+              <AppErrorBoundary title="Mantenimiento no disponible">
+                <Maintenance />
+              </AppErrorBoundary>
             </section>
 
             <section className="tab-panel">
-              <MultimediaWorkspace />
+              <AppErrorBoundary title="Multimedia no disponible">
+                <MultimediaWorkspace />
+              </AppErrorBoundary>
             </section>
 
             <section className="tab-panel">
@@ -261,6 +302,12 @@ function App() {
                   <p>Visualización del historial general del vehículo.</p>
                 </div>
               </div>
+            </section>
+
+            <section className="tab-panel">
+              <AppErrorBoundary title="Asistente IA no disponible">
+                <Chatbot dashboardData={{ ...dashboardData, navigation: navigationData }} />
+              </AppErrorBoundary>
             </section>
           </div>
         </div>
@@ -379,6 +426,7 @@ function App() {
         </div>
       </div>
     </div>
+    </VoiceAccessibilityProvider>
   )
 }
 

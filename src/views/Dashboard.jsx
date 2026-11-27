@@ -32,8 +32,7 @@ const formatDateLabel = (date) =>
     year: 'numeric',
   }).format(date)
 
-function Dashboard() {
-  const [currentSpeed, setCurrentSpeed] = useState(0)
+function Dashboard({ onSpeedChange, onDashboardData }) {
   const [batteryLevel, setBatteryLevel] = useState(() =>
     clampBatteryPercent(readJson(BATTERY_LEVEL_KEY, 100)),
   )
@@ -79,6 +78,15 @@ function Dashboard() {
   )
   const [estimatedAutonomyKm, setEstimatedAutonomyKm] = useState(() => getStoredAutonomyKm())
   const tripActiveRef = useRef(Boolean(storedTripState?.active))
+  const handleClimateUpdate = useCallback(
+    (climate) => onDashboardData?.({ climate }),
+    [onDashboardData],
+  )
+  const batteryEstimate = calculateBatteryEstimate(
+    tripActive ? currentTripDistanceKm : 0,
+    estimatedAutonomyKm,
+    tripActive ? tripInitialBattery : batteryLevel,
+  )
 
   useEffect(() => {
     saveStoredAutonomyKm(estimatedAutonomyKm, DEFAULT_AUTONOMIA_KM)
@@ -107,6 +115,30 @@ function Dashboard() {
       }),
     )
   }, [tripActive, tripStartAt, tripInitialBattery, currentTripDistanceKm])
+
+  useEffect(() => {
+    onDashboardData?.({
+      battery: batteryLevel,
+      batterySimulated: true,
+      totalMileageKm,
+      tripCount: tripHistory.length,
+      autonomyKm: estimatedAutonomyKm,
+      autonomyRemainingKm: batteryEstimate.remainingKm,
+      consumedPercent: batteryEstimate.consumedPercent,
+      tripActive,
+      currentTripDistanceKm,
+    })
+  }, [
+    batteryLevel,
+    totalMileageKm,
+    tripHistory.length,
+    estimatedAutonomyKm,
+    batteryEstimate.remainingKm,
+    batteryEstimate.consumedPercent,
+    tripActive,
+    currentTripDistanceKm,
+    onDashboardData,
+  ])
 
   const handleDistanceSample = useCallback(({ distanceKm }) => {
     if (!tripActiveRef.current || !Number.isFinite(distanceKm) || distanceKm <= 0 || distanceKm >= 3) {
@@ -197,11 +229,16 @@ function Dashboard() {
   return (
     <div className="dashboard-grid">
       <article className="card speed-panel">
-        <Velocimetro onSpeedChange={setCurrentSpeed} onDistanceSample={handleDistanceSample} />
+        <Velocimetro
+          onSpeedChange={(speed) => {
+            onSpeedChange?.(speed)
+          }}
+          onDistanceSample={handleDistanceSample}
+        />
       </article>
 
       <article className="card climate-panel">
-        <ClimaApi />
+        <ClimaApi onClimateUpdate={handleClimateUpdate} />
       </article>
 
       <article className="card battery-panel">

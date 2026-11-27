@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 const API_KEY = 'bfdd8362aa363a66e622500e40863ea5'
 
-function ClimaApi() {
+function ClimaApi({ onClimateUpdate }) {
   const [weather, setWeather] = useState({
     city: 'Localizando clima...',
     temp: null,
@@ -78,6 +78,16 @@ function ClimaApi() {
   const bannerText = isOptimalSolar
     ? '☀️ Condición Óptima para Carga Solar'
     : '☁️ Radiación Reducida (Carga Limitada)'
+
+  useEffect(() => {
+    onClimateUpdate?.({
+      city: weather.city,
+      temperatureC: weather.temp,
+      description: weather.description,
+      available: weather.temp !== null,
+      conditionId: weather.conditionId,
+    })
+  }, [weather, onClimateUpdate])
 
   return (
     <div className="climate-card">

@@ -331,7 +331,7 @@ function MapDestinationPicker({ onSelect }) {
   return null
 }
 
-function NavigationPanel() {
+function NavigationPanel({ onNavigationUpdate }) {
   const fallbackCurrentPosition = {
     latitude: DEFAULT_DESTINATION.latitude,
     longitude: DEFAULT_DESTINATION.longitude,
@@ -772,6 +772,22 @@ function NavigationPanel() {
   const routeEtaText = etaMinutes === null ? '—' : `${Math.max(1, Math.round(etaMinutes))} min`
   const routeHeadingText = bearing ? `${bearing} hacia ${destination?.name || 'Ubicación actual'}` : 'Calculando dirección...'
   const destinationLabel = destination?.name || 'Ubicación actual'
+
+  useEffect(() => {
+    const available = distanceRemaining !== null || etaMinutes !== null
+    onNavigationUpdate?.({
+      available,
+      instruction:
+        routeStatus === 'Ruta por carretera' || routeStatus === 'Ruta estimada por carretera'
+          ? 'Continúe por la ruta indicada.'
+          : distanceRemaining === 0
+            ? 'Se encuentra cerca de su destino.'
+            : '',
+      distance: available ? routeDistanceText : '',
+      heading: bearing ? routeHeadingText : '',
+      eta: etaMinutes !== null ? routeEtaText : '',
+    })
+  }, [routeStatus, distanceRemaining, etaMinutes, bearing, routeDistanceText, routeEtaText, routeHeadingText, onNavigationUpdate])
 
   return (
     <div className="section-mockup navigation-mockup">
