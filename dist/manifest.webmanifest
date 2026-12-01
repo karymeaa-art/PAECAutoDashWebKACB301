@@ -1,0 +1,20 @@
+{
+  "name": "AutoDash Web",
+  "short_name": "AutoDash",
+  "description": "Tablero web inteligente para movilidad sustentable",
+  "lang": "es",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#07161d",
+  "theme_color": "#07161d",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
