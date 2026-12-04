@@ -120,16 +120,18 @@ El apartado **Diagnóstico** muestra carga de navegación, respuesta inicial, DO
 
 ## PWA y pantalla vehicular
 
-El proyecto incluye manifiesto web y Service Worker básico para producción. Permite usar pantalla completa y conserva el shell básico en caché. Spotify, YouTube, radio, mapas, Nominatim, OSRM y OpenStreetMap requieren internet. Los datos simulados, como el velocímetro sin GPS y las estimaciones de batería, deben mostrarse como tales y no como sensores reales.
+AutoDash incluye manifiesto instalable (modo `standalone`), iconos SVG de 192 y 512 px y un Service Worker de producción. Al instalarse, el Service Worker guarda el HTML de la app y los recursos compilados referenciados por Vite; guarda también recursos locales a medida que se usan y elimina cachés de versiones anteriores. El botón **Instalar** inicia el diálogo nativo cuando el navegador lo ofrece o muestra instrucciones para instalar desde el menú del navegador. Las actualizaciones esperan confirmación en **Actualizar** antes de activar la nueva versión y recargar.
 
-Ejecute el proyecto con `npm run dev -- --host 0.0.0.0` para probarlo desde una tableta en la misma red. Para producción:
+Sin conexión siguen disponibles el tablero y los datos persistidos localmente. Mapas, GPS/rutas en línea, clima, Spotify, YouTube, radio y servicios externos requieren internet y no se simulan como disponibles. Los medios que el usuario seleccione localmente continúan sujetos al estado de la sesión y a la compatibilidad del navegador.
+
+Para validar la versión de producción en local:
 
 ```sh
 npm run build
 npm run preview -- --host 0.0.0.0
 ```
 
-La instalación PWA debe servirse mediante HTTPS. La app no sustituye controles certificados del vehículo ni declara una instalación física hasta que se haya realizado.
+La instalación y el Service Worker requieren HTTPS (localhost también es válido). Chrome y Edge permiten instalar desde el botón de la app o el menú del navegador; en iOS, abre AutoDash en Safari y usa **Compartir > Añadir a pantalla de inicio**. En GitHub Pages, conserva `base` en `vite.config.js` sincronizado con el nombre del repositorio y publica la carpeta `dist`.
 
 ## Asistente IA
 

@@ -12,6 +12,7 @@ import DiagnosticsPanel from './components/DiagnosticsPanel'
 import AppErrorBoundary from './components/AppErrorBoundary'
 import { readStorage, writeStorage } from './components/storageUtils'
 import Chatbot from './components/Chatbot'
+import PwaControls from './components/PwaControls'
 import './styles/chatbot.css'
 
 const tabs = [
@@ -167,10 +168,7 @@ function App() {
           <div className="header-actions">
             <AccessibilityControls navigationData={navigationData} />
             <DiagnosticsPanel />
-            <span className="header-status">
-              <span className="status-dot" />
-              En línea
-            </span>
+            <PwaControls />
             <div className="header-settings-wrap">
               <button
                 type="button"
